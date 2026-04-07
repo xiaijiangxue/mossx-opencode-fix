@@ -1,0 +1,256 @@
+import { useCallback, useEffect, useRef, useState, createPortal, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Claude, Gemini } from '@lobehub/icons';
+import openaiColorIcon from '../../../../../assets/model-icons/openai.svg';
+import { AVAILABLE_PROVIDERS } from '../types';
+import type { ProviderId } from '../types';
+
+interface ProviderSelectProps {
+  value: string;
+  onChange?: (providerId: string) => void;
+  providerAvailability?: Partial<Record<ProviderId, boolean>>;
+  providerVersions?: Partial<Record<ProviderId, string | null>>;
+  iconOnly?: boolean;
+}
+
+/**
+ * Provider icon mapping
+ */
+const ProviderIcon = ({ providerId, size = 16 }: { providerId: string; size?: number }) => {
+  const imgStyle = { width: size, height: size, flexShrink: 0 } as const;
+  switch (providerId) {
+    case 'claude':
+      return <Claude.Color size={size} />;
+    case 'codex':
+      return <img src={openaiColorIcon} alt="OpenAI" style={imgStyle} aria-hidden />;
+    case 'gemini':
+      return <Gemini.Color size={size} />;
+    case 'opencode':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" style={{ ...imgStyle, color: '#6366f1' }} aria-hidden>
+          <rect x="3.2" y="4.2" width="17.6" height="15.6" rx="2.3" stroke="currentColor" strokeWidth="1.6" />
+          <path d="m9.4 9.2-2.3 2.4 2.3 2.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M12.3 14.2h4.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    default:
+      return <Claude.Color size={size} />;
+  }
+};
+
+/**
+ * ProviderSelect - AI provider selector component
+ * Supports switching between Claude, Codex, Gemini, and other providers
+ */
+export const ProviderSelect = ({
+  value,
+  onChange,
+  providerAvailability,
+  providerVersions,
+  iconOnly = false,
+}: ProviderSelectProps) => {
+  const { t } = useTranslation();
+  const [isOpen, setIsOpen] = useState(false);
+  const [showToast, setShowToast] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [dropdownStyle, setDropdownStyle] = useState<CSSProperties>({});
+
+  const providers = AVAILABLE_PROVIDERS.map((provider) => ({
+    ...provider,
+    enabled: providerAvailability?.[provider.id] ?? provider.enabled,
+    version: providerVersions?.[provider.id] ?? null,
+  }));
+  const currentProvider =
+    providers.find((p) => p.id === value) ??
+    providers[0] ?? {
+      id: value,
+      label: value,
+      enabled: true,
+      version: null,
+    };
+
+  // Helper function to get translated provider label
+  const getProviderLabel = (providerId: string) => {
+    return t(`providers.${providerId}.label`);
+  };
+
+  /**
+   * Calculate dropdown position using fixed positioning
+   */
+  const updateDropdownPosition = useCallback(() => {
+    if (!buttonRef.current) return;
+    const rect = buttonRef.current.getBoundingClientRect();
+    const viewportHeight = window.innerHeight;
+    const estimatedHeight = Math.min(240, providers.length * 36 + 16);
+    
+    // Check if there's enough space above (dropdown opens upward)
+    const spaceAbove = rect.top - 4;
+    const spaceBelow = viewportHeight - rect.bottom - 4;
+    
+    // Default: open upward (bottom: '100%')
+    if (spaceAbove >= estimatedHeight || spaceAbove >= spaceBelow) {
+      setDropdownStyle({
+        position: 'fixed',
+        bottom: viewportHeight - rect.top + 4,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 180)),
+        minWidth: Math.max(rect.width, 160),
+        maxHeight: Math.min(240, spaceAbove),
+        zIndex: 10000,
+      });
+    } else {
+      // Fallback: open downward
+      setDropdownStyle({
+        position: 'fixed',
+        top: rect.bottom + 4,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 180)),
+        minWidth: Math.max(rect.width, 160),
+        maxHeight: Math.min(240, spaceBelow),
+        zIndex: 10000,
+      });
+    }
+  }, [providers.length]);
+
+  /**
+   * Toggle dropdown
+   */
+  const handleToggle = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    setIsOpen((prev) => !prev);
+  }, []);
+
+  /**
+   * Show toast message
+   */
+  const showToastMessage = useCallback((message: string) => {
+    setToastMessage(message);
+    setShowToast(true);
+    setTimeout(() => {
+      setShowToast(false);
+    }, 1500);
+  }, []);
+
+  /**
+   * Select provider
+   */
+  const handleSelect = useCallback((providerId: string) => {
+    const provider = providers.find((p) => p.id === providerId);
+
+    if (!provider) return;
+
+    if (!provider.enabled) {
+      // If provider is unavailable, show toast
+      showToastMessage(t('settings.provider.featureComingSoon'));
+      setIsOpen(false);
+      return;
+    }
+
+    // Provider available, perform switch
+    onChange?.(providerId);
+    setIsOpen(false);
+  }, [onChange, providers, showToastMessage, t]);
+
+  /**
+   * Update dropdown position when opened
+   */
+  useEffect(() => {
+    if (isOpen) {
+      updateDropdownPosition();
+      const handleResize = () => updateDropdownPosition();
+      window.addEventListener('resize', handleResize);
+      window.addEventListener('scroll', handleResize, true);
+      return () => {
+        window.removeEventListener('resize', handleResize);
+        window.removeEventListener('scroll', handleResize, true);
+      };
+    }
+  }, [isOpen, updateDropdownPosition]);
+
+  /**
+   * Close on outside click
+   */
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target as Node) &&
+        buttonRef.current &&
+        !buttonRef.current.contains(e.target as Node)
+      ) {
+        setIsOpen(false);
+      }
+    };
+
+    // Delay adding event listener to prevent immediate trigger
+    const timer = setTimeout(() => {
+      document.addEventListener('mousedown', handleClickOutside);
+    }, 0);
+
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isOpen]);
+
+  return (
+    <>
+      <div style={{ position: 'relative', display: 'inline-block' }}>
+        <button
+          ref={buttonRef}
+          className={`selector-button ${iconOnly ? 'selector-provider-button' : ''}`}
+          onClick={handleToggle}
+          title={`${t('config.switchProvider')}: ${getProviderLabel(currentProvider.id)}${currentProvider.version ? ` (${currentProvider.version})` : ''}`}
+          aria-label={`${t('config.switchProvider')}: ${getProviderLabel(currentProvider.id)}`}
+        >
+          <ProviderIcon providerId={currentProvider.id} size={12} />
+          {!iconOnly && <span className="selector-button-text">{getProviderLabel(currentProvider.id)}</span>}
+          {!iconOnly && (
+            <span className={`codicon codicon-chevron-${isOpen ? 'up' : 'down'}`} style={{ fontSize: '10px', marginLeft: '2px' }} />
+          )}
+        </button>
+
+        {isOpen && createPortal(
+          <div
+            ref={dropdownRef}
+            className="selector-dropdown"
+            style={dropdownStyle}
+          >
+            {providers.map((provider) => (
+              <div
+                key={provider.id}
+                className={`selector-option ${provider.id === value ? 'selected' : ''} ${!provider.enabled ? 'disabled' : ''}`}
+                onClick={() => handleSelect(provider.id)}
+                style={{
+                  opacity: provider.enabled ? 1 : 0.5,
+                  cursor: provider.enabled ? 'pointer' : 'not-allowed',
+                }}
+              >
+                <ProviderIcon providerId={provider.id} size={16}  />
+                <span>
+                  {getProviderLabel(provider.id)}
+                  {provider.version ? ` (${provider.version})` : ''}
+                </span>
+                {provider.id === value && (
+                  <span className="codicon codicon-check check-mark" />
+                )}
+              </div>
+            ))}
+          </div>,
+          document.body
+        )}
+      </div>
+
+      {/* Toast message */}
+      {showToast && (
+        <div className="selector-toast">
+          {toastMessage}
+        </div>
+      )}
+    </>
+  );
+};
+
+export default ProviderSelect;
